@@ -265,24 +265,6 @@ kubectl get events -n travelbooking --sort-by='.lastTimestamp'
 | **Error propagation** | Which upstream services fail when a dependency is disrupted |
 | **Resource utilization** | CPU/memory spikes during resource chaos experiments |
 
-## Monitoring (Optional)
-
-Prometheus and Grafana can be deployed to capture metrics during chaos experiments (see `monitoring-values.yaml`):
-
-```bash
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm install monitoring prometheus-community/kube-prometheus-stack \
-  -n monitoring --create-namespace \
-  -f monitoring-values.yaml --wait
-```
-
-| Service | URL |
-|---|---|
-| Prometheus | `http://<minikube-ip>:30090` |
-| Grafana | `http://<minikube-ip>:31000` (admin / admin) |
-
-All backend services expose Prometheus metrics including request counts, latencies, active connections, and business metrics — useful for correlating chaos injection with system performance degradation.
-
 ## Configuration Reference
 
 ### LitmusChaos Helm Values (`litmus-values.yaml`)
@@ -365,6 +347,5 @@ minikube delete --all --purge
 
 - **MongoDB replicaset on minikube**: Bitnami's Helm chart creates 3 data replicas + 1 arbiter (4 voting members). With sequential pod creation, only 2 pods are online initially — not enough for majority election. Solution: `podManagementPolicy: Parallel`.
 - **Probe timing matters**: MongoDB replicaset initialization takes 60-90s on minikube. Default `initialDelaySeconds: 30` kills pods before they can elect a primary. Extended to 120s with `failureThreshold: 30`.
-- **Registry access**: `quay.io` and `registry.k8s.io` may be blocked in restricted environments. Ensure container images are available from accessible registries (Docker Hub, GHCR).
 - **Cross-namespace RBAC**: LitmusChaos runs in its own namespace but must target workloads in other namespaces. A `ClusterRoleBinding` for the `litmus:default` service account is required.
 - **Pod labels for chaos targeting**: LitmusChaos discovers target applications via Kubernetes label selectors. Deployment resources must have `metadata.labels` set (not just `spec.selector.matchLabels`) for the UI label dropdown to populate.
