@@ -1,13 +1,12 @@
 FROM golang:1.21-alpine AS builder
 WORKDIR /app
-COPY go.mod ./
-RUN go mod download
 COPY . .
-RUN go mod tidy && CGO_ENABLED=0 GOOS=linux go build -o search-service .
+RUN go mod tidy
+RUN CGO_ENABLED=0 GOOS=linux go build -o /app/main .
 
 FROM alpine:3.19
 RUN apk --no-cache add ca-certificates tzdata
 WORKDIR /app
-COPY --from=builder /app/search-service .
+COPY --from=builder /app/main .
 EXPOSE 3002
-CMD ["./search-service"]
+CMD ["./main"]

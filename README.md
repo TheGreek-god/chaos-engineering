@@ -1,305 +1,370 @@
-# TravelBooking — Full-Stack Microservices Travel Booking Platform
+# Chaos Engineering on Kubernetes with LitmusChaos
 
-A cloud-native microservices-based travel booking application, deployed on Google Kubernetes Engine (GKE) with a complete DevOps lifecycle — Terraform, Helm, Jenkins CI/CD, Prometheus & Grafana monitoring, and HTTPS with Let's Encrypt.
+A hands-on chaos engineering project that deploys a microservices-based travel booking platform on Kubernetes and uses **LitmusChaos** to systematically inject failures, validate resilience, and validate that the platform recovers from real-world fault scenarios.
 
----
+The goal: **break things on purpose** — kill pods, drain resources, disrupt networks — and prove that a distributed system can survive.
 
-## About the Project
+## Why This Project
 
-TravelBooking is a cloud-native microservices travel application where users can search flights and hotels, make bookings, and process payments — similar to MakeMyTrip or Booking.com. The main focus of this project is to showcase a complete DevOps lifecycle on Google Cloud Platform.
+Distributed systems fail. Pods crash. Nodes go down. Databases become unreachable. Chaos engineering is the discipline of experimenting on a system to build confidence in its ability to withstand turbulent conditions in production.
 
-🏗️ **Architecture** — The app is built using **microservices architecture** with 6 services — a React frontend and 5 Go backend services (user, search, booking, payment, notification). Data is stored in PostgreSQL with 5 separate databases (one per service), and Redis is used for caching search results.
+This project demonstrates:
 
-☸️ **Kubernetes & Infrastructure** — Everything runs on **Google Kubernetes Engine (GKE)**. The GCP infrastructure (VPC, subnets, firewalls, Artifact Registry, static IP) is created using **Terraform** with state stored in Google Cloud Storage. The application is deployed using a custom **Helm chart** that creates all Kubernetes resources with one command.
+- Deploying a realistic microservices application on Kubernetes
+- Installing and operating **LitmusChaos** as the chaos engineering platform
+- Creating and executing chaos experiments against live workloads
+- Observing system behavior under failure conditions
+- Validating self-healing capabilities (restarts, rescheduling, replication)
 
-⚙️ **CI/CD with Jenkins** — **Jenkins** runs inside the same GKE cluster and handles CI/CD. The 14-stage pipeline clones code from GitHub, tests services, builds and pushes Docker images to Artifact Registry, scans images with Trivy, packages the Helm chart, and deploys to GKE automatically.
+**Chaos flow:** LitmusChaos Server → targets pods in `travelbooking` namespace → subscriber agent executes fault injection → system behavior observed via health probes, logs, and metrics.
 
-📊 **Monitoring** — Set up with Prometheus, Grafana, and Alertmanager. Each service exposes metrics that Prometheus scrapes every 15 seconds. Grafana shows 6 custom dashboards, and Alertmanager fires alerts on pod failures, high CPU/memory, or HTTP errors.
+## Target Application
 
-🔒 **HTTPS & SSL** — Handled by cert-manager with Let's Encrypt. Free SSL certificates are issued automatically, and the Gateway terminates TLS. All HTTP traffic is permanently redirected to HTTPS, and certificates auto-renew every 60 days.
+The travel booking platform is the **system under test** — a polyglot microservices application designed with enough complexity to make chaos experiments meaningful.
 
-🌐 **DNS & Domain Access** — The application is accessible through a custom domain managed via **GoDaddy DNS** pointing to the GKE Gateway's static IP. All components — frontend, APIs, Jenkins, Grafana, Prometheus, Alertmanager — are accessible under the same domain with different URL paths, all secured with HTTPS.
+| Service | Port | Purpose |
+|---|---|---|
+| user-service | 3001 | Registration, login, JWT auth |
+| search-service | 3002 | Flight & hotel search with Redis cache |
+| booking-service | 3003 | Booking lifecycle management |
+| payment-service | 3004 | Mock payment gateway (90% success rate) |
+| notification-service | 3005 | Async notifications via Asynq + Redis |
+| frontend | 80 | React SPA |
+| nginx | 80 | Reverse proxy / API gateway |
+| postgres | 5432 | PostgreSQL 16 (5 databases) |
+| redis | 6379 | Caching + task queue |
 
----
+All services include health check endpoints (`/health`), readiness/liveness probes, and Prometheus `/metrics` instrumentation — critical for observing behavior during chaos experiments.
 
-## Architecture Overview
+### Inter-service Dependencies
 
-```mermaid
-flowchart TB
-    subgraph USER["User"]
-        BROWSER["Browser"]
-    end
-
-    subgraph DNS["DNS & SSL"]
-        GODADDY["GoDaddy DNS\nA Record"]
-        LETSENCRYPT["Let's Encrypt\nFree SSL"]
-    end
-
-    subgraph GCP["Google Cloud Platform"]
-
-        subgraph TERRAFORM["Infrastructure (Terraform)"]
-            STATICIP["Global Static IP\ntravel-booking-ip"]
-            VPC["VPC\ntravelbooking-vpc\n10.0.0.0/16"]
-            FIREWALL["Firewall Rules\nSSH | HTTP | HTTPS\nInternal | Health Checks"]
-            ARTIFACTREGISTRY["Artifact Registry\ntravel-booking\nDocker Images\nHelm Charts"]
-        end
-
-        subgraph GKE["GKE Cluster\ne2-standard-2 | Autoscale 2-5 Nodes"]
-
-            subgraph GATEWAY["Gateway API — Load Balancer"]
-                GW["Gateway\nHTTP :80 | HTTPS :443"]
-                ROUTES["HTTPRoutes\n/ | /api/* | /jenkins\n/grafana | /prometheus | /alertmanager"]
-            end
-
-            subgraph APP["Namespace: travel-booking"]
-                direction LR
-                FE["Frontend\nReact.js\nNginx :80"]
-                US["User Service\nGo :3001"]
-                SS["Search Service\nGo :3002"]
-                BS["Booking Service\nGo :3003"]
-                PS["Payment Service\nGo :3004"]
-                NS["Notification\nService\nGo :3005"]
-            end
-
-            subgraph DATA["Data Layer"]
-                PG["PostgreSQL\nStatefulSet :5432\n5 Databases"]
-                RD["Redis\nCache :6379"]
-            end
-
-            subgraph JENKINS["Namespace: default"]
-                JK["Jenkins\nCI/CD :8080"]
-                AGENT["Jenkins Agent\nDynamic Pods\ndocker | golang\nnodejs | helm | gcloud"]
-            end
-
-            subgraph MON["Namespace: monitoring"]
-                PROM["Prometheus\nMetrics :9090"]
-                GRAF["Grafana\nDashboards :3000"]
-                ALERT["Alertmanager\nAlerts :9093"]
-            end
-
-            subgraph CERTMGR["Namespace: cert-manager"]
-                CM["cert-manager\nAuto TLS Renewal"]
-            end
-
-        end
-    end
-
-    subgraph GITHUB["GitHub (Private Repo)"]
-        REPO["Source Code\nHelm Charts\nJenkinsfile\nTerraform\nDocs"]
-    end
-
-    BROWSER -->|"https://domain.com"| GODADDY
-    GODADDY -->|"A Record"| STATICIP
-    STATICIP --> GW
-    GW --> ROUTES
-
-    ROUTES -->|"/"| FE
-    ROUTES -->|"/api/users"| US
-    ROUTES -->|"/api/search"| SS
-    ROUTES -->|"/api/bookings"| BS
-    ROUTES -->|"/api/payments"| PS
-    ROUTES -->|"/api/notifications"| NS
-    ROUTES -->|"/jenkins"| JK
-    ROUTES -->|"/grafana"| GRAF
-    ROUTES -->|"/prometheus"| PROM
-    ROUTES -->|"/alertmanager"| ALERT
-
-    US --> PG
-    SS --> PG
-    BS --> PG
-    PS --> PG
-    NS --> PG
-    SS --> RD
-    NS --> RD
-
-    PROM -->|"Scrape /metrics"| US
-    PROM -->|"Scrape /metrics"| SS
-    PROM -->|"Scrape /metrics"| BS
-    PROM -->|"Scrape /metrics"| PS
-    PROM -->|"Scrape /metrics"| NS
-    GRAF -->|"Query"| PROM
-    PROM -->|"Fire Alerts"| ALERT
-
-    CM -->|"HTTP01 Challenge"| LETSENCRYPT
-    CM -->|"TLS Secret"| GW
-
-    REPO -->|"Git Clone"| JK
-    JK --> AGENT
-    AGENT -->|"Push Images\nPush Charts"| ARTIFACTREGISTRY
-    AGENT -->|"helm upgrade"| GW
+```
+booking-service ──HTTP──► user-service (auth verification)
+booking-service ──HTTP──► notification-service (booking events)
+payment-service ──HTTP──► booking-service (status updates)
+payment-service ──HTTP──► notification-service (payment events)
+search-service ──Redis──► cache layer (10min TTL)
+notification-service ──Asynq/Redis──► async task queue
+all services ──TCP──────► PostgreSQL
 ```
 
----
-
-## CI/CD Pipeline Flow (Jenkins)
-
-```mermaid
-flowchart LR
-    subgraph PIPELINE["Jenkins Pipeline — 14 Stages"]
-        direction LR
-        S1["Git\nClone"]
-        S2["Test\nGo Services"]
-        S3["Test\nFrontend"]
-        S4["Docker\nLogin"]
-        S5["Build & Push\n6 Docker Images"]
-        S6["Trivy\nSecurity Scan"]
-        S7["Update\nHelm Values"]
-        S8["Package &\nPush Helm Chart"]
-        S9["Deploy\nto GKE"]
-    end
-
-    GH["GitHub\nPrivate Repo"] --> S1
-    S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7 --> S8 --> S9
-    S5 -->|"Images"| AR["Artifact\nRegistry"]
-    S8 -->|"Chart"| AR
-    S9 -->|"helm upgrade\n--install"| GKE["GKE\nCluster"]
-```
-
----
+These dependencies create **realistic failure propagation paths** for chaos experiments. Killing `user-service` will break booking creation. Disrupting Redis will affect search caching and notification delivery.
 
 ## Tech Stack
 
 | Layer | Technology |
-|-------|-----------|
-| **Frontend** | React.js 18, Tailwind CSS, Nginx |
-| **Backend** | Go 1.21, Gin Framework, GORM |
-| **Database** | PostgreSQL 15 (5 databases) |
-| **Cache** | Redis 7 |
-| **Container** | Docker (multi-stage builds) |
-| **Orchestration** | Kubernetes (GKE) |
-| **Infrastructure** | Terraform (modular) |
-| **Packaging** | Helm Charts |
-| **CI/CD** | Jenkins (on GKE) |
-| **Monitoring** | Prometheus, Grafana, Alertmanager |
-| **TLS/SSL** | cert-manager, Let's Encrypt |
-| **DNS** | GoDaddy |
-| **Registry** | Google Artifact Registry |
-| **Version Control** | GitHub (private) |
+|---|---|
+| **Chaos Engineering** | **LitmusChaos v3.30.0** |
+| Backend services | Go 1.21 + Gin v1.9.1 |
+| Frontend | React 18 + Tailwind CSS |
+| Database | PostgreSQL 16 (StatefulSet) |
+| Cache / Queue | Redis 7 |
+| API Gateway | Nginx reverse proxy |
+| Orchestration | Kubernetes (Kustomize) |
 
----
 
-## Microservices
+## Prerequisites
 
-| Service | Language | Port | Database | Purpose |
-|---------|----------|------|----------|---------|
-| **Frontend** | React.js | 80 | - | User interface |
-| **User Service** | Go | 3001 | userdb | Registration, login, JWT auth |
-| **Search Service** | Go | 3002 | searchdb | Flight & hotel search, Redis cache |
-| **Booking Service** | Go | 3003 | bookingdb | Create & manage bookings |
-| **Payment Service** | Go | 3004 | paymentdb | Payment processing |
-| **Notification Service** | Go | 3005 | notificationdb | Booking notifications |
-| **PostgreSQL** | - | 5432 | 5 DBs | Data storage (StatefulSet) |
-| **Redis** | - | 6379 | - | Search cache & message queue |
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/)
+- [minikube](https://minikube.sigs.k8s.io/docs/start/) (4 CPUs, 8 GB RAM minimum)
+- [kubectl](https://kubernetes.io/docs/tasks/tools/)
+- [Helm 3](https://helm.sh/docs/intro/install/)
 
----
+## Setup
 
-## Kubernetes Resources (Helm Chart)
+### 1. Start minikube
 
-| Resource | Count | Purpose |
-|----------|-------|---------|
-| Deployments | 7 | Application containers |
-| StatefulSet | 1 | PostgreSQL with persistent storage |
-| Services | 8 | Internal networking |
-| ConfigMaps | 6 | Environment variables |
-| Secrets | 5 | DB passwords, JWT secrets |
-| HPAs | 6 | Auto-scaling (1-5 replicas) |
-| Gateway | 1 | GCP Load Balancer |
-| HTTPRoutes | 6 | URL path routing |
+```bash
+minikube start --cpus=4 --memory=8192
+```
 
----
+### 2. Build and load container images
 
-## GCP Infrastructure (Terraform)
+```bash
+# Build all services
+docker build -t travelbooking-user-service ./user-service
+docker build -t travelbooking-search-service ./search-service
+docker build -t travelbooking-booking-service ./booking-service
+docker build -t travelbooking-payment-service ./payment-service
+docker build -t travelbooking-notification-service ./notification-service
+docker build -t travelbooking-frontend ./frontend
 
-| Resource | Name | Purpose |
-|----------|------|---------|
-| VPC | travelbooking-vpc | Network isolation |
-| Subnet | travelbooking-subnet | 10.0.0.0/16 CIDR |
-| Firewall | 4 rules | SSH, HTTP/S, Internal, Health Checks |
-| GKE Cluster | travelbooking-gke | Kubernetes with Gateway API |
-| Node Pool | e2-standard-2 | Autoscale 2-5 nodes |
-| Artifact Registry | travel-booking | Docker images & Helm charts |
-| Static IP | travel-booking-ip | Global IP for Gateway |
+# Load into minikube
+minikube image load travelbooking-user-service
+minikube image load travelbooking-search-service
+minikube image load travelbooking-booking-service
+minikube image load travelbooking-payment-service
+minikube image load travelbooking-notification-service
+minikube image load travelbooking-frontend
+```
 
----
+### 3. Deploy the target application
 
-## Monitoring Stack
+```bash
+kubectl apply -k k8s/
+```
 
-| Tool | Purpose | Access |
-|------|---------|--------|
-| **Prometheus** | Metrics collection (15s scrape interval) | /prometheus |
-| **Grafana** | 6 custom dashboards + Kubernetes dashboards | /grafana |
-| **Alertmanager** | Alert rules: PodDown, HighCPU, HighMemory, HTTPErrors | /alertmanager |
-| **ServiceMonitors** | Auto-discover & scrape 5 Go services | - |
-| **Node Exporter** | Node-level CPU, memory, disk metrics | - |
-| **kube-state-metrics** | Pod, deployment, service status metrics | - |
+Verify all 9 pods are Running:
 
----
+```bash
+kubectl get pods -n travelbooking
+```
+
+### 4. Install LitmusChaos
+
+```bash
+helm repo add litmuschaos https://litmuschaos.github.io/litmus-helm
+helm repo update
+
+helm install chaos litmuschaos/litmus -n litmus --create-namespace \
+  -f litmus-values.yaml --wait
+```
+
+The `litmus-values.yaml` configures a 3-replica MongoDB replicaset with parallel pod management and extended probe timeouts to handle minikube resource constraints.
+
+### 5. Set up RBAC for cross-namespace targeting
+
+LitmusChaos needs cluster-wide permissions to inject faults into the `travelbooking` namespace:
+
+```bash
+kubectl apply -f - <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: litmus-default-infra-binding
+subjects:
+  - kind: ServiceAccount
+    name: litmus
+    namespace: litmus
+roleRef:
+  kind: ClusterRole
+  name: infra-cluster-role
+  apiGroup: rbac.authorization.k8s.io
+EOF
+```
+
+### 6. Verify the setup
+
+```bash
+# All pods across both namespaces
+kubectl get pods -A
+
+# Expected: litmus namespace (7 pods) + travelbooking namespace (9 pods)
+```
+
+## Accessing the LitmusChaos UI
+
+```bash
+minikube service chaos-litmus-frontend-service -n litmus --url
+```
+
+Or access directly via NodePort: `http://<minikube-ip>:30208`
+
+Default credentials are configured during Helm install. If you get a `permission_denied` error, log out and log back in to refresh the JWT token.
+
+## Chaos Experiments
+
+### Experiment Workflow
+
+```
+┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+│  Select      │     │  Configure   │     │  Run         │
+│  Experiment  │────►│  Target App  │────►│  Experiment  │
+│  (ChaosHub)  │     │              │     │              │
+└──────────────┘     └──────────────┘     └──────────────┘
+                                                │
+                                                ▼
+                                         ┌──────────────┐
+                                         │  Observe     │
+                                         │  Results     │
+                                         └──────────────┘
+```
+
+1. **Log in** to the LitmusChaos UI
+2. **Browse ChaosHub** for available fault experiments
+3. **Configure the target** application:
+   - Namespace: `travelbooking`
+   - App Kind: `deployment`
+   - App Label: select the target service (e.g., `app=booking-service`)
+4. **Save and execute** the experiment
+5. **Monitor results** in the LitmusChaos dashboard
+
+### Recommended Experiments
+
+| Experiment | Fault Type | Target | What It Tests |
+|---|---|---|---|
+| **pod-delete** | Pod disruption | Any service | Kubernetes self-healing, liveness probe recovery |
+| **pod-network-loss** | Network fault | user-service | Inter-service timeout handling, graceful degradation |
+| **pod-network-latency** | Network fault | postgres | Database connection resilience, retry logic |
+| **cpu-hog** | Resource stress | booking-service | Resource limits, OOMKill behavior, request throttling |
+| **memory-hog** | Resource stress | search-service | Memory limits, cache eviction under pressure |
+| **disk-fill** | Disk stress | postgres | Storage pressure handling, PVC behavior |
+| **pod-drain** | Node disruption | nginx | LoadBalancer failover, service mesh resilience |
+
+### Example: pod-delete Against booking-service
+
+This experiment deletes the booking-service pod and validates that Kubernetes reschedules it:
+
+1. In LitmusChaos UI, select **pod-delete** from ChaosHub
+2. Target: `namespace=travelbooking`, `kind=deployment`, `appLabel=booking-service`
+3. Run the experiment
+4. Observe:
+   - Pod termination and recreation via `kubectl get pods -n travelbooking -w`
+   - Booking API returns errors during the disruption window
+   - Service recovers automatically after pod restart
+   - Health probes detect the new pod is ready
+
+### Example: cpu-hog Against search-service
+
+1. Select **cpu-hog** from ChaosHub
+2. Target: `namespace=travelbooking`, `kind=deployment`, `appLabel=search-service`
+3. Run the experiment
+4. Observe:
+   - CPU usage spikes via `kubectl top pods -n travelbooking`
+   - Search requests slow down or timeout
+   - Kubernetes resource limits enforce caps
+   - Service recovers after chaos engine completes
+
+## Resilience Probes
+
+LitmusChaos supports resilience probes — automated checks that validate system behavior during and after chaos experiments. This project's services expose `/health` endpoints suitable for HTTP-based probes.
+
+To set up a resilience probe via port-forward:
+
+```bash
+kubectl port-forward svc/nginx -n travelbooking 8080:80
+```
+
+Then in LitmusChaos UI, configure a probe targeting `http://localhost:8080/health` through the forwarded port.
+
+## Observing System Behavior
+
+### During chaos experiments
+
+```bash
+# Watch pods in real-time
+kubectl get pods -n travelbooking -w
+
+# Check logs of affected service
+kubectl logs -n travelbooking -l app=booking-service -f --tail=50
+
+# Monitor resource usage
+kubectl top pods -n travelbooking
+
+# Check events for OOMKill, restarts, scheduling failures
+kubectl get events -n travelbooking --sort-by='.lastTimestamp'
+```
+
+### Key indicators to watch
+
+| Indicator | What to Look For |
+|---|---|
+| **Pod restart count** | `RESTARTS` column in `kubectl get pods` — high counts indicate probe failures |
+| **Pod status** | `CrashLoopBackOff`, `OOMKilled`, `Error` states during fault injection |
+| **Recovery time** | Time from fault injection to pod returning to `Running` + `Ready` |
+| **Error propagation** | Which upstream services fail when a dependency is disrupted |
+| **Resource utilization** | CPU/memory spikes during resource chaos experiments |
+
+## Monitoring (Optional)
+
+Prometheus and Grafana can be deployed to capture metrics during chaos experiments (see `monitoring-values.yaml`):
+
+```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install monitoring prometheus-community/kube-prometheus-stack \
+  -n monitoring --create-namespace \
+  -f monitoring-values.yaml --wait
+```
+
+| Service | URL |
+|---|---|
+| Prometheus | `http://<minikube-ip>:30090` |
+| Grafana | `http://<minikube-ip>:31000` (admin / admin) |
+
+All backend services expose Prometheus metrics including request counts, latencies, active connections, and business metrics — useful for correlating chaos injection with system performance degradation.
+
+## Configuration Reference
+
+### LitmusChaos Helm Values (`litmus-values.yaml`)
+
+| Setting | Value | Why |
+|---|---|---|
+| `mongodb.replicaCount` | 3 | LitmusChaos requires a working MongoDB replicaset |
+| `mongodb.podManagementPolicy` | `Parallel` | Prevents deadlock during 3-replica + arbiter startup |
+| `mongodb.livenessProbe.initialDelaySeconds` | 120 | MongoDB replicaset election takes >60s on minikube |
+| `mongodb.readinessProbe.failureThreshold` | 30 | Tolerates slow startup without crash-looping |
+
+### Kubernetes ConfigMap (`k8s/configmap.yaml`)
+
+| Key | Value |
+|---|---|
+| `DB_HOST` | `postgres` |
+| `REDIS_HOST` | `redis` |
+| `USER_SERVICE_URL` | `http://user-service:3001` |
+| `SEARCH_SERVICE_URL` | `http://search-service:3002` |
+| `BOOKING_SERVICE_URL` | `http://booking-service:3003` |
+| `PAYMENT_SERVICE_URL` | `http://payment-service:3004` |
+| `NOTIFICATION_SERVICE_URL` | `http://notification-service:3005` |
+
+### Secrets (`k8s/secret.yaml`)
+
+| Key | Default Value |
+|---|---|
+| `DB_PASSWORD` | `postgres` |
+| `JWT_SECRET` | `your-super-secret-jwt-key-change-in-production` |
 
 ## Project Structure
 
 ```
 travelbooking/
-├── frontend/                  # React.js frontend
-├── user-service/              # Go — user management & JWT auth
-├── search-service/            # Go — flight & hotel search with Redis cache
-├── booking-service/           # Go — booking management
-├── payment-service/           # Go — payment processing
-├── notification-service/      # Go — notifications
-├── postgres/                  # Database init script (5 databases)
-├── nginx/                     # Reverse proxy config (local dev)
-├── helm/travel-booking/       # Helm chart for Kubernetes deployment
-├── gcp-terraform/             # Terraform modules for GCP infrastructure
-├── jenkins/                   # Jenkins Helm values & setup guide
-├── monitoring/                # Prometheus, Grafana, alerts, dashboards
-├── https/                     # cert-manager & Let's Encrypt config
-├── docs/                      # All documentation
-│   ├── postgresql-database-guide.md
-│   ├── gateway-api-dns-guide.md
-│   ├── docker-compose-local-setup-guide.md
-│   └── https-setup-guide.md
-├── docker-compose.yml         # Local development setup
-├── Jenkinsfile                # CI/CD pipeline (14 stages)
-└── Makefile                   # Build commands
+├── k8s/                          # Kubernetes manifests (Kustomize)
+│   ├── kustomization.yaml
+│   ├── namespace.yaml            # travelbooking namespace
+│   ├── configmap.yaml            # Service config (DB hosts, URLs)
+│   ├── secret.yaml               # DB password, JWT secret
+│   ├── postgres.yaml             # StatefulSet + init script (5 DBs)
+│   ├── redis.yaml                # Cache + Asynq task queue
+│   ├── nginx.yaml                # Reverse proxy (LoadBalancer)
+│   ├── user-service.yaml         # Deployment + Service
+│   ├── search-service.yaml
+│   ├── booking-service.yaml
+│   ├── payment-service.yaml
+│   └── notification-service.yaml
+├── user-service/                 # Go — JWT auth, user management
+├── search-service/               # Go — flight/hotel search, Redis cache
+├── booking-service/              # Go — booking lifecycle
+├── payment-service/              # Go — mock payment gateway
+├── notification-service/         # Go — async notifications (Asynq)
+├── frontend/                     # React SPA (Tailwind CSS)
+├── litmus-values.yaml            # LitmusChaos Helm chart values
+└── README.md
 ```
 
----
-
-## Deployment Order
-
-```
-1. Terraform       → Create VPC, GKE, Artifact Registry, Static IP
-2. Helm Chart      → Deploy TravelBooking app (8 pods)
-3. Jenkins         → Install CI/CD on GKE
-4. Monitoring      → Prometheus + Grafana + Alertmanager
-5. DNS             → Point domain to Gateway IP (GoDaddy)
-6. HTTPS           → cert-manager + Let's Encrypt + HTTP→HTTPS redirect
-```
-
----
-
-## Local Development
+## Cleanup
 
 ```bash
-# Run the entire application locally
-docker compose up -d --build
+# Delete the target application
+kubectl delete -k k8s/
 
-# Access at http://localhost:8080
+# Uninstall LitmusChaos
+helm uninstall chaos -n litmus
+kubectl delete namespace litmus
 
-# Stop
-docker compose down
+# Uninstall monitoring (if installed)
+helm uninstall monitoring -n monitoring
+kubectl delete namespace monitoring
+
+# Stop minikube
+minikube stop
+
+# Full cleanup
+minikube delete --all --purge
 ```
 
----
+## Lessons Learned
 
-## Documentation
-
-| Guide | Description |
-|-------|-------------|
-| [Helm Chart README](helm/travel-booking/README.md) | Helm commands & chart details |
-| [Terraform README](gcp-terraform/README.md) | GCP infrastructure setup |
-| [Jenkins Guide](jenkins/jenkins.md) | Jenkins installation & pipeline |
-| [Monitoring Guide](monitoring/monitoring.md) | Prometheus & Grafana setup |
-| [PostgreSQL Guide](docs/postgresql-database-guide.md) | Database queries & access |
-| [Gateway & DNS Guide](docs/gateway-api-dns-guide.md) | Gateway API & domain setup |
-| [HTTPS Guide](docs/https-setup-guide.md) | SSL/TLS with Let's Encrypt |
-| [Docker Compose Guide](docs/docker-compose-local-setup-guide.md) | Local development setup |
+- **MongoDB replicaset on minikube**: Bitnami's Helm chart creates 3 data replicas + 1 arbiter (4 voting members). With sequential pod creation, only 2 pods are online initially — not enough for majority election. Solution: `podManagementPolicy: Parallel`.
+- **Probe timing matters**: MongoDB replicaset initialization takes 60-90s on minikube. Default `initialDelaySeconds: 30` kills pods before they can elect a primary. Extended to 120s with `failureThreshold: 30`.
+- **Registry access**: `quay.io` and `registry.k8s.io` may be blocked in restricted environments. Ensure container images are available from accessible registries (Docker Hub, GHCR).
+- **Cross-namespace RBAC**: LitmusChaos runs in its own namespace but must target workloads in other namespaces. A `ClusterRoleBinding` for the `litmus:default` service account is required.
+- **Pod labels for chaos targeting**: LitmusChaos discovers target applications via Kubernetes label selectors. Deployment resources must have `metadata.labels` set (not just `spec.selector.matchLabels`) for the UI label dropdown to populate.

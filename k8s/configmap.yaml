@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: travelbooking-config
+  namespace: travelbooking
+data:
+  # PostgreSQL
+  DB_HOST: "postgres"
+  DB_PORT: "5432"
+  DB_USER: "postgres"
+
+  # Redis
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+
+  # Environment
+  NODE_ENV: "production"
+
+  # Inter-service URLs
+  USER_SERVICE_URL: "http://user-service:3001"
+  SEARCH_SERVICE_URL: "http://search-service:3002"
+  BOOKING_SERVICE_URL: "http://booking-service:3003"
+  PAYMENT_SERVICE_URL: "http://payment-service:3004"
+  NOTIFICATION_SERVICE_URL: "http://notification-service:3005"
+
+  # SMTP (optional)
+  SMTP_HOST: ""
+  SMTP_PORT: "587"
+
+  # Service ports
+  USER_SERVICE_PORT: "3001"
+  SEARCH_SERVICE_PORT: "3002"
+  BOOKING_SERVICE_PORT: "3003"
+  PAYMENT_SERVICE_PORT: "3004"
+  NOTIFICATION_SERVICE_PORT: "3005"

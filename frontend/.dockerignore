@@ -1,7 +1,5 @@
 node_modules
 .git
-build
-.env
-*.log
-.DS_Store
-coverage
+.gitignore
+*.md
+.dockerignore

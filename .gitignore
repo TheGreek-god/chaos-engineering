@@ -1,26 +1,15 @@
-# ─── Credentials & Secrets (NEVER commit) ─────────────────────────────────────
-service-account.json
-keys.json
-*.pem
-*.key
 
-# ─── Terraform ────────────────────────────────────────────────────────────────
-.terraform/
-*.tfstate
-*.tfstate.backup
-*.tfstate.lock.info
-.terraform.lock.hcl
+# ─── Environment files (NEVER commit) ────────────────────────────────────────
+.env
+.env.local
+.env.production
+.env.example
+**/.env
 
 # ─── Node.js ──────────────────────────────────────────────────────────────────
 node_modules/
 frontend/node_modules/
-
-# ─── Docker ───────────────────────────────────────────────────────────────────
-docker-compose.override.yml
-
-# ─── Jenkins Helm Chart (downloaded, not our code) ────────────────────────────
-jenkins/jenkins/
-jenkins/jenkins-*.tgz
+frontend/package-lock.json
 
 # ─── Go ───────────────────────────────────────────────────────────────────────
 *.exe
@@ -40,9 +29,3 @@ Thumbs.db
 .idea/
 *.iml
 
-# ─── Environment ──────────────────────────────────────────────────────────────
-.env
-.env.local
-.env.production
-*.deb
-.claude/

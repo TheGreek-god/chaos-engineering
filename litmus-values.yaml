@@ -1,0 +1,34 @@
+portal:
+  frontend:
+    service:
+      type: NodePort
+  server:
+    graphqlServer:
+      genericEnv:
+        CHAOS_CENTER_UI_ENDPOINT: "http://chaos-litmus-frontend-service.litmus.svc.cluster.local:9091"
+
+mongodb:
+  replicaCount: 3
+  podManagementPolicy: Parallel
+  architecture: replicaset
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  livenessProbe:
+    enabled: true
+    initialDelaySeconds: 120
+    periodSeconds: 30
+    timeoutSeconds: 60
+    failureThreshold: 30
+    successThreshold: 1
+  readinessProbe:
+    enabled: true
+    initialDelaySeconds: 120
+    periodSeconds: 30
+    timeoutSeconds: 60
+    failureThreshold: 30
+    successThreshold: 1

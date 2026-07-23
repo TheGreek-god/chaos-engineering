@@ -27,8 +27,22 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	if err := database.Connect(cfg); err != nil {
-		utils.Logger.Fatal("Database connection failed", zap.Error(err))
+	var dbErr error
+	for i := 0; i < 10; i++ {
+		if err := database.Connect(cfg); err != nil {
+			dbErr = err
+			utils.Logger.Warn("Database connection attempt failed, retrying...",
+				zap.Int("attempt", i+1),
+				zap.Error(err),
+			)
+			time.Sleep(3 * time.Second)
+			continue
+		}
+		dbErr = nil
+		break
+	}
+	if dbErr != nil {
+		utils.Logger.Fatal("Database connection failed after 10 attempts", zap.Error(dbErr))
 	}
 	if err := database.DB.AutoMigrate(&models.Booking{}); err != nil {
 		utils.Logger.Fatal("Migration failed", zap.Error(err))
